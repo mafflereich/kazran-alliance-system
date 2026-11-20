@@ -14,8 +14,22 @@ const ROUND_BUTTON_BASE =
   'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border text-[11px] font-bold leading-none transition-colors';
 const ROUND_BUTTON_INACTIVE =
   'border-stone-300 bg-stone-100 text-stone-400 dark:border-stone-600 dark:bg-stone-700 dark:text-stone-500';
-const ROUND_BUTTON_ACTIVE =
-  'border-emerald-400 bg-emerald-500 text-white shadow-sm dark:border-emerald-400 dark:bg-emerald-500';
+
+/** 按下後的底色：1 = 綠、2 = 黃、3 = 橘、4 = 紅（死／永久失聯）。 */
+const ROUND_BUTTON_ACTIVE_CLASS: Record<number, string> = {
+  1: 'border-emerald-400 bg-emerald-500 text-white shadow-sm dark:border-emerald-400 dark:bg-emerald-500',
+  2: 'border-yellow-400 bg-yellow-400 text-yellow-950 shadow-sm dark:border-yellow-400 dark:bg-yellow-400 dark:text-yellow-950',
+  3: 'border-orange-500 bg-orange-500 text-white shadow-sm dark:border-orange-500 dark:bg-orange-500',
+  4: 'border-red-500 bg-red-600 text-white shadow-sm dark:border-red-500 dark:bg-red-600',
+};
+
+/** 未按下時的 hover 預告色，與按下後的底色對應。 */
+const ROUND_BUTTON_HOVER_CLASS: Record<number, string> = {
+  1: 'hover:border-emerald-400 hover:text-emerald-600',
+  2: 'hover:border-yellow-400 hover:text-yellow-600',
+  3: 'hover:border-orange-400 hover:text-orange-600',
+  4: 'hover:border-red-400 hover:text-red-500',
+};
 
 export default function CheckInTracker({ note, disabled = false, onChange }: CheckInTrackerProps) {
   const { t } = useTranslation(['raid', 'translation']);
@@ -35,17 +49,13 @@ export default function CheckInTracker({ note, disabled = false, onChange }: Che
       {CHECK_IN_ROUNDS.map(mark => {
         const active = marks.includes(mark);
         const isDeadMark = mark === 4;
-        const activeClass = isDeadMark
-          ? 'border-red-500 bg-red-600 text-white shadow-sm dark:border-red-500 dark:bg-red-600'
-          : ROUND_BUTTON_ACTIVE;
+        const activeClass = ROUND_BUTTON_ACTIVE_CLASS[mark] ?? ROUND_BUTTON_ACTIVE_CLASS[1];
         const hoverClass = disabled || !onChange
           ? ''
           : active
-            // 已選取的按鈕只提亮背景，不可改文字顏色（否則紅字壓紅底／綠字壓綠底會看不清楚）
+            // 已選取的按鈕只提亮背景，不可改文字顏色（否則黃字壓黃底／橘字壓橘底會看不清楚）
             ? 'hover:brightness-110'
-            : isDeadMark
-              ? 'hover:border-red-400 hover:text-red-500'
-              : 'hover:border-emerald-400 hover:text-emerald-600';
+            : ROUND_BUTTON_HOVER_CLASS[mark] ?? ROUND_BUTTON_HOVER_CLASS[1];
 
         return (
           <button

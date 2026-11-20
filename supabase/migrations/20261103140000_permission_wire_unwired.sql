@@ -36,6 +36,11 @@ insert into public.role_grants (role, permission, scope) values
   ('admin', 'admin.archive.read', 'global')
 on conflict (role, permission) do update set scope = excluded.scope;
 
+-- 新 key 插在 admin 分類最後，arcade 的排序往後移一格（與 generated seed 一致）
+update public.permissions
+   set sort_order = 320
+ where key = 'arcade.speed_refining.use';
+
 -- ------------------------------------------------------------
 -- 1) 裝備讀取：保留原函式，外加一層權限過濾（不允許時只回 null 欄位）
 -- ------------------------------------------------------------
