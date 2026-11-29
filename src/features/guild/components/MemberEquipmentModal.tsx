@@ -328,6 +328,22 @@ export default function MemberEquipmentModal({ memberId, onClose }: { memberId: 
                 {t('equipment.resource_visibility_hint')}
               </p>
               <div className="divide-y divide-stone-100 dark:divide-stone-700 rounded-xl overflow-hidden border border-stone-100 dark:border-stone-700">
+                {/* 全部資源「跟隨全域」：一次清除全部覆蓋，回到全域預設（equipment_visibility） */}
+                {Object.keys(resourceVisibility).length > 0 && (
+                  <div className="px-4 py-2 flex items-center gap-2 bg-stone-50/50 dark:bg-stone-800/50">
+                    <button
+                      type="button"
+                      onClick={() => setResourceVisibility({})}
+                      className="px-2.5 py-1 text-[11px] font-bold rounded-lg border border-amber-500 text-amber-700 bg-amber-50 hover:bg-amber-100 transition-colors dark:border-amber-400 dark:text-amber-400 dark:bg-stone-800/40"
+                    >
+                      <RotateCcw className="w-3 h-3 inline-block mr-1" />
+                      {t('equipment.follow_default')}（全部資源）
+                    </button>
+                    <span className="text-[10px] text-stone-400 dark:text-stone-500">
+                      {t('equipment.resource_visibility_follow_all_hint', '清除全部資源覆蓋，回到全域預設')}
+                    </span>
+                  </div>
+                )}
                 {EQUIPMENT_RESOURCES.map(res => {
                   const override = resourceVisibility[res.key];
                   return (
@@ -435,8 +451,14 @@ export default function MemberEquipmentModal({ memberId, onClose }: { memberId: 
                             <div className="flex flex-wrap gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => setCatVisibility(cat.key, 'visibility', undefined)}
-                                className={`px-2.5 py-1 text-[11px] font-bold rounded-lg border transition-colors ${!catVis?.visibility
+                                onClick={() => {
+                                  // 部位「跟隨全域」應同時清除 visibility / c23 / c24 所有覆蓋，
+                                  // 徹底回到全域預設（equipment_visibility），避免 C 值覆蓋「劫持」可見度。
+                                  setCatVisibility(cat.key, 'visibility', undefined);
+                                  setCatVisibility(cat.key, 'c23', undefined);
+                                  setCatVisibility(cat.key, 'c24', undefined);
+                                }}
+                                className={`px-2.5 py-1 text-[11px] font-bold rounded-lg border transition-colors ${!catVis?.visibility && !catVis?.c23 && !catVis?.c24
                                   ? 'bg-amber-500 text-white border-amber-500'
                                   : 'bg-stone-100 dark:bg-stone-700 text-stone-500 dark:text-stone-300 border-stone-200 dark:border-stone-600'}`}
                               >
