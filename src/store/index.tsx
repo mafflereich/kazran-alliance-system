@@ -616,29 +616,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     fetchInitialData();
 
-    // 訂閱 profiles 更新：當目前使用者的 profile（例如 user_guilds）被
-    // sync_profile_guild_for_member trigger 更新時，即時刷新前端權限狀態，
-    // 讓成員轉移公會後不需重新登入即可看到新公會。
-    const profileChannel = supabase
-      .channel('profiles-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, async (payload: any) => {
-        if (!supabase) return;
-        if (payload.eventType !== 'UPDATE') return;
-        const changedDiscordId = (payload as any).new?.discord_id;
-        if (!changedDiscordId) return;
-        const { data: { session } } = await supabase.auth.getSession();
-        const sessionDiscordId = session?.user?.identities?.find((i: any) => i.provider === 'discord')?.id || session?.user?.user_metadata?.sub;
-        if (changedDiscordId === sessionDiscordId) {
-          refreshProfile();
-        }
-      })
-      .subscribe();
+    // 成員轉移公會後要更新前端權限狀態。原本每個分頁都長期訂閱 profiles 的
+    // Realtime，只要有一個分頁開著，資料庫就會不停輪詢 WAL。
+    // 改為分頁重新顯示時才重讀自己的 profile，最多每 5 分鐘一次。
+    const PROFILE_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+    let lastProfileRefresh = Date.now();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastProfileRefresh < PROFILE_REFRESH_INTERVAL_MS) return;
+      lastProfileRefresh = Date.now();
+      void refreshProfile();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       if (subscription) {
         subscription.unsubscribe();
       }
-      supabase.removeChannel(profileChannel);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
