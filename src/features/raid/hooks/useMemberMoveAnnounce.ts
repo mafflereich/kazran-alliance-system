@@ -24,11 +24,14 @@ export function useMemberMoveAnnounce(
   isCurrentSeasonArchived: boolean
 ) {
   const [moveSummaries, setMoveSummaries] = useState<GuildMoveSummary[]>([]);
+  /** 上季（或本季快照）缺少 season_guild、無法比對的成員；必須提示，不可靜默略過 */
+  const [unresolvedMembers, setUnresolvedMembers] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!prevSeasonRecords) {
       setMoveSummaries([]);
+      setUnresolvedMembers([]);
       return;
     }
 
@@ -36,6 +39,8 @@ export function useMemberMoveAnnounce(
     const guildNameMap = new Map<string, Guild>(guilds.map(g => [g.name, g]));
     const memberMap = new Map<string, Member>(members.map(m => [String(m.id!), m]));
     const memberMoves: Map<string, MemberMoveItem> = new Map();
+
+    const unresolved: string[] = [];
 
     const memberCurrentGuildMap = new Map<string, string>();
     members.forEach(m => {
@@ -63,7 +68,14 @@ export function useMemberMoveAnnounce(
       const member = memberMap.get(memberId);
       const currentGuildId = memberCurrentGuildMap.get(memberId);
 
-      if (!member) console.log(member);
+      // 只檢查仍在公會內的成員；早已離開的人沒有 season_guild 屬正常情況
+      const missingPrevGuild = !!prevRecord && !guildMap.has(String(prevRecord.season_guild));
+      const missingCurrentGuild = isCurrentSeasonArchived && !!currentRecord
+        && !guildMap.has(String(currentRecord.season_guild));
+      if (currentGuildId && (missingPrevGuild || missingCurrentGuild)) {
+        unresolved.push(member?.name || memberId);
+        return;
+      }
 
       if (!isCurrentSeasonArchived) {
         if (!prevRecord && currentGuildId) {
@@ -201,10 +213,12 @@ export function useMemberMoveAnnounce(
     });
 
     setMoveSummaries(sortedSummaries);
+    setUnresolvedMembers(unresolved);
   }, [currentSeasonRecords, prevSeasonRecords, members, guilds, isCurrentSeasonArchived]);
 
   return {
     moveSummaries,
+    unresolvedMembers,
     loading,
     hasChanges: moveSummaries.length > 0
   };

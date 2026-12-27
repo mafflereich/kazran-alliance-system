@@ -109,6 +109,8 @@
     "tab_edit_season": "Edit Season",
     "tab_archive_season": "Archive Season",
     "tab_delete_records": "Delete Records",
+    "archive_incomplete_members": "You cannot see members of every guild, so the season cannot be fully archived. Please ask an admin.",
+    "member_move_unresolved": "{{count}} member(s) have no season guild data and are not included in this roster",
     "tab_member_moves": "Member Movement Roster",
     "delete_records_confirm_title": "Confirm delete records?",
     "delete_records_confirm_desc": "This action will permanently delete the selected data and cannot be undone.",

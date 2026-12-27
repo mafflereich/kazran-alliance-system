@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
-import { supabase } from '@/shared/api/supabase';
+import { useTranslation } from 'react-i18next';
+import { supabase, fetchAllPaginated } from '@/shared/api/supabase';
+import { writeQuery } from '@/shared/api/http';
 import { invalidateLatestSeasonId } from '@/shared/api/latestSeason';
 import { useAppContext } from '@/store';
 import { Logger } from '@/shared/utils/logger';
@@ -10,9 +12,7 @@ interface Options {
   seasons: RaidSeason[];
   setSeasons: React.Dispatch<React.SetStateAction<RaidSeason[]>>;
   setSelectedSeasonId: React.Dispatch<React.SetStateAction<string>>;
-  records: Record<string, MemberRaidRecord>;
   setRecords: React.Dispatch<React.SetStateAction<Record<string, MemberRaidRecord>>>;
-  updateGuildMedian: (guildId: string, customRecords?: Record<string, MemberRaidRecord>) => Promise<void>;
   fetchRecords: (isBackground?: boolean) => Promise<void>;
 }
 
@@ -21,12 +21,11 @@ export function useSeasonManager({
   seasons,
   setSeasons,
   setSelectedSeasonId,
-  records,
   setRecords,
-  updateGuildMedian,
   fetchRecords,
 }: Options) {
-  const { db } = useAppContext();
+  const { showToast } = useAppContext();
+  const { t } = useTranslation(['raid', 'translation']);
 
   const [saving, setSaving] = useState(false);
   const [archiving, setArchiving] = useState(false);
@@ -155,36 +154,56 @@ export function useSeasonManager({
     if (!selectedSeasonId) return;
     setArchiving(true);
     try {
-      // Collect members to archive: active members + archived members who have a record
-      const membersToArchive = Object.values(db.members).filter(m =>
-        m.status !== 'archived' || records[m.id!] !== undefined
-      );
+      // 成員與紀錄都直接從 DB 讀「全部公會」：db.members 只有使用者點選過的公會，
+      // 用它封存會漏掉沒載入的公會（season_guild 空白、中位數被覆蓋成 0）。
+      const [allMembers, seasonRecords] = await Promise.all([
+        fetchAllPaginated<{ id: string; guild_id: string | null; status: string | null }>('members', 'id, guild_id, status'),
+        fetchAllPaginated<MemberRaidRecord>(
+          'member_raid_records',
+          'id, member_id, season_id, score, season_note, overkill, season_guild',
+          q => q.eq('season_id', selectedSeasonId),
+        ),
+      ]);
 
-      const recordsToUpsert = membersToArchive.map(m => {
-        const existing = records[m.id!];
-        return {
-          season_id: selectedSeasonId,
-          member_id: m.id!,
-          season_guild: m.guildId,
-          score: existing?.score ?? 0,
-          season_note: existing?.season_note ?? '',
-        };
-      });
+      const latestRecords: Record<string, MemberRaidRecord> = {};
+      seasonRecords.forEach(r => { latestRecords[r.member_id] = r; });
 
-      if (recordsToUpsert.length > 0) {
-        const { error: upsertError } = await supabase
-          .from('member_raid_records')
-          .upsert(recordsToUpsert, { onConflict: 'season_id, member_id' });
-        if (upsertError) throw upsertError;
+      // 戰記紀錄全員可讀，但 members 受 RLS 限制（幹部只看得到自己公會）。
+      // 有紀錄卻看不到成員 → 名單不完整，中止封存，避免其他公會漏寫 season_guild。
+      const visibleIds = new Set(allMembers.map(m => m.id));
+      if (seasonRecords.some(r => !visibleIds.has(r.member_id))) {
+        const message = t('raid.archive_incomplete_members');
+        showToast(message, 'error');
+        throw new Error(message);
       }
 
-      // Build next records for median calculation
-      const nextRecords = { ...records };
-      recordsToUpsert.forEach(r => { nextRecords[r.member_id] = r as MemberRaidRecord; });
+      // 只快照目前有公會的成員；已離開（無公會）的人保留原紀錄不動
+      const recordsToUpsert = allMembers
+        .filter(m => m.guild_id && (m.status !== 'archived' || latestRecords[m.id] !== undefined))
+        .map(m => ({
+          season_id: selectedSeasonId,
+          member_id: m.id,
+          season_guild: m.guild_id!,
+          score: latestRecords[m.id]?.score ?? 0,
+          season_note: latestRecords[m.id]?.season_note ?? '',
+          overkill: latestRecords[m.id]?.overkill ?? null,
+        }));
 
-      await Promise.all(
-        Object.keys(db.guilds).map(guildId => updateGuildMedian(guildId, nextRecords))
+      if (recordsToUpsert.length === 0) throw new Error('No members to archive');
+
+      // 快照與各公會中位數在同一個 transaction 內完成
+      const { error: snapshotError } = await writeQuery(() =>
+        supabase.rpc('save_raid_records_bulk', {
+          p_season_id: Number(selectedSeasonId),
+          p_rows: recordsToUpsert,
+        })
       );
+      if (snapshotError) throw snapshotError;
+
+      const nextRecords = { ...latestRecords };
+      recordsToUpsert.forEach(r => {
+        nextRecords[r.member_id] = { ...latestRecords[r.member_id], ...r } as MemberRaidRecord;
+      });
 
       const { error } = await supabase
         .from('raid_seasons')

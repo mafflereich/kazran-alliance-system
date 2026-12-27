@@ -83,7 +83,7 @@ const SeasonActionsPanel: React.FC<ManagerActionsModalProps> = ({
   const { t } = useTranslation(['raid', 'translation']);
   const [confirmType, setConfirmType] = React.useState<'archive' | 'delete_score' | 'delete_note' | 'delete_overkill' | null>(null);
 
-  const { moveSummaries, loading: movesLoading } = useMemberMoveAnnounce(
+  const { moveSummaries, unresolvedMembers, loading: movesLoading } = useMemberMoveAnnounce(
     currentSeasonRecords,
     prevSeasonRecords,
     memberMoveAllMembers?.length ? memberMoveAllMembers : members,
@@ -565,6 +565,7 @@ const SeasonActionsPanel: React.FC<ManagerActionsModalProps> = ({
                 : (
                   <MemberMoveAnnounceTab
                     moveSummaries={moveSummaries}
+                    unresolvedMembers={unresolvedMembers}
                     isLoading={movesLoading}
                   />
                 )

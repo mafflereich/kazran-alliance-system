@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppContext } from '@/store';
-import { supabase } from '@/shared/api/supabase';
+import { supabase, fetchAllPaginated } from '@/shared/api/supabase';
 import { AlertCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import GuildRaidTable from '../components/GuildRaidTable';
@@ -109,9 +109,7 @@ export default function GuildRaidManager() {
     seasons: raidData.seasons,
     setSeasons: raidData.setSeasons,
     setSelectedSeasonId: raidData.setSelectedSeasonId,
-    records: raidData.records,
     setRecords: raidData.setRecords,
-    updateGuildMedian: editor.updateGuildMedian,
     fetchRecords: raidData.fetchRecords,
   });
 
@@ -213,21 +211,15 @@ export default function GuildRaidManager() {
           records: {},
         })));
 
-        let prevRecordsResult: { data: any[] | null; error: any } = { data: null, error: null };
+        // 分頁讀取：單季紀錄已接近 Supabase 單次 1000 筆上限
+        const recordsMap: Record<string, any> = {};
         if (prevSeasonId) {
-          prevRecordsResult = await supabase
-            .from('member_raid_records')
-            .select('member_id, season_guild')
-            .eq('season_id', prevSeasonId);
+          const prevRecords = await fetchAllPaginated<any>(
+            'member_raid_records', 'id, member_id, season_guild', q => q.eq('season_id', prevSeasonId),
+          );
+          prevRecords.forEach(r => { recordsMap[String(r.member_id)] = r; });
         }
-
-        if (prevRecordsResult.data) {
-          const recordsMap: Record<string, any> = {};
-          prevRecordsResult.data.forEach((r: any) => { recordsMap[String(r.member_id)] = r; });
-          setPrevSeasonRecords(recordsMap);
-        } else {
-          setPrevSeasonRecords({});
-        }
+        setPrevSeasonRecords(recordsMap);
       } catch (err) {
         console.error('Failed to fetch member move data:', err);
         setPrevSeasonRecords({});

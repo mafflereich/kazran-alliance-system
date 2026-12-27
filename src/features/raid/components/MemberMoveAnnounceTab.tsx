@@ -6,6 +6,8 @@ import type { GuildMoveSummary } from '../hooks/useMemberMoveAnnounce';
 
 interface MemberMoveAnnounceTabProps {
   moveSummaries: GuildMoveSummary[];
+  /** 缺少賽季公會資料、無法列入名冊的成員 */
+  unresolvedMembers?: string[];
   isLoading?: boolean;
 }
 
@@ -20,7 +22,7 @@ const buildGroupText = (listName: string, members: GuildMoveSummary['members'], 
   return `# ${listName}\n${membersText}\n請 {會長} {副會長} ${action === 'kick' ? '今天送出他們' : '注意收人'}`;
 };
 
-const MemberMoveAnnounceTab: React.FC<MemberMoveAnnounceTabProps> = ({ moveSummaries, isLoading = false }) => {
+const MemberMoveAnnounceTab: React.FC<MemberMoveAnnounceTabProps> = ({ moveSummaries, unresolvedMembers = [], isLoading = false }) => {
   const { t } = useTranslation(['raid', 'translation']);
   const [isPosting, setIsPosting] = useState(false);
   const [copyStates, setCopyStates] = useState<Record<string, boolean>>({});
@@ -90,6 +92,18 @@ const MemberMoveAnnounceTab: React.FC<MemberMoveAnnounceTabProps> = ({ moveSumma
     }
   };
 
+  const unresolvedWarning = !isLoading && unresolvedMembers.length > 0 && (
+    <div className="flex items-start gap-3 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl text-sm text-amber-800 dark:text-amber-200">
+      <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+      <div>
+        <p className="font-bold">
+          {t('raid.member_move_unresolved', { count: unresolvedMembers.length })}
+        </p>
+        <p className="mt-1 max-h-24 overflow-y-auto break-words">{unresolvedMembers.join('、')}</p>
+      </div>
+    </div>
+  );
+
   if (isLoading || moveSummaries.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-12 text-center">
@@ -97,6 +111,7 @@ const MemberMoveAnnounceTab: React.FC<MemberMoveAnnounceTabProps> = ({ moveSumma
         <p className="text-stone-600 dark:text-stone-400">
           {isLoading ? '計算中...' : '目前無成員變動'}
         </p>
+        {unresolvedWarning && <div className="mt-4 text-left">{unresolvedWarning}</div>}
       </div>
     );
   }
@@ -105,6 +120,8 @@ const MemberMoveAnnounceTab: React.FC<MemberMoveAnnounceTabProps> = ({ moveSumma
 
   return (
     <div className="space-y-6 max-w-2xl mx-auto">
+      {unresolvedWarning}
+
       {/* Summary Stats */}
       <div className="grid grid-cols-2 gap-3 p-4 bg-stone-50 dark:bg-stone-900/50 rounded-xl border border-stone-200 dark:border-stone-700">
         <div>
