@@ -29,8 +29,9 @@ Supabase Dashboard → SQL Editor（散落在 `docs/sql/*.sql`），因此無法
 | `20261103140000_permission_wire_unwired.sql` | **權限全部接線**：新增 `admin.archive.read`；裝備讀寫、成員編輯／封存／備註、後台各分頁（身分、角色、日誌、工具、設定、權限）、幽靈紀錄、極速精煉全部補上前端與 RLS／RPC 檢查；預設授權不變 |
 | `20261225150000_revoke_function_execute.sql` | **收回函式執行權**：`SECURITY DEFINER` 函式不再開放給未登入者（`get_home_page_stats` 除外）；內部函式與 trigger 只留 `service_role`；新函式預設不開放給 `anon`。重跑 `20261029090200` 或 `docs/sql/home_page_stats_cache.sql` 後需再執行一次 |
 | `20261225151000_equipment_visibility_fix.sql` | **裝備可視度修正**：`all_manager` 的成員，本公會正副會長與 manager 也看得到；權限改為每個公會只檢查一次 |
+| `20261229100000_profile_guilds_from_system.sql` | **公會歸屬以系統為準**：`profiles.user_guilds` 一律由成員綁定計算，Discord 身分組不再覆寫；公會改名時自動重算；會回填既有不一致的列（creator / admin 除外） |
 
-以上 migration 都可**重複執行**，且不刪改任何資料。
+以上 migration 都可**重複執行**；除 `20261229100000` 會回填 `profiles.user_guilds` 外，不刪改任何資料。
 
 ## 套用方式（擇一）
 

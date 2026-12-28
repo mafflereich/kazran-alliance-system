@@ -129,6 +129,26 @@ import { setUserId, logEvent } from '@/analytics';
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
+/** Discord 身分組背景同步間隔（每個帳號、每個瀏覽器） */
+const ROLE_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const roleSyncKey = (discordId: string) => `discord-role-synced-at:${discordId}`;
+
+const getLastRoleSync = (discordId: string): number => {
+  try {
+    return Number(localStorage.getItem(roleSyncKey(discordId))) || 0;
+  } catch {
+    return 0;
+  }
+};
+
+const markRoleSynced = (discordId: string) => {
+  try {
+    localStorage.setItem(roleSyncKey(discordId), String(Date.now()));
+  } catch {
+    // localStorage 不可用時略過，下次開啟再同步
+  }
+};
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { t } = useTranslation();
 
@@ -324,6 +344,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return created ?? null;
   };
 
+  /**
+   * 背景重新同步 Discord 身分組（每個帳號最多每 24 小時一次）。
+   *
+   * 角色原本只在「登入」時同步，但 session 會維持數月，
+   * 期間身分組異動都不會反映。這裡在開啟網頁時補同步，不阻塞畫面；失敗則沿用現有資料。
+   */
+  const resyncDiscordRolesIfStale = async (discordId: string) => {
+    if (!supabase || Date.now() - getLastRoleSync(discordId) < ROLE_SYNC_INTERVAL_MS) return;
+    markRoleSynced(discordId);
+    try {
+      const { error } = await supabase.functions.invoke('sync-discord-roles', { body: {} });
+      if (error) {
+        console.warn('Background role sync failed:', error);
+        return;
+      }
+      await refreshProfile();
+      await refreshAccess();
+    } catch (error) {
+      console.warn('Background role sync failed:', error);
+    }
+  };
+
   const loadDiscordRoles = async (forceSync: boolean = false) => {
     if (currentUserRef.current) return;
     if (!supabase) return;
@@ -396,6 +438,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             console.error('Edge function returned an error:', invokeError);
           } else {
             console.log('Edge function synced successfully:', data);
+            markRoleSynced(discordId);
           }
         } catch (error) {
           syncFailed = true;
@@ -414,6 +457,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (existingProfile) {
         applyProfileState(existingProfile, discordUsername || 'User');
+        if (!shouldSync) void resyncDiscordRolesIfStale(discordId);
         return;
       }
 

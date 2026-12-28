@@ -7,7 +7,6 @@ import FilterSelect from '@shared/ui/FilterSelect';
 import { useAppContext } from '@/store';
 import {
   fetchDiscordMembers,
-  guildNamesOf,
   systemRoleOf,
   type DiscordMemberEntry,
   type DiscordMemberSnapshot,
@@ -38,7 +37,8 @@ interface HealthRow {
   key: string;
 }
 
-type DiscordStatus = 'unknown' | 'no_discord' | 'left' | 'in_server' | 'global_admin';
+/** left_active：不在 Discord 伺服器，但系統上仍是現役成員 → 以系統為準，不刪除 */
+type DiscordStatus = 'unknown' | 'no_discord' | 'left' | 'left_active' | 'in_server' | 'global_admin';
 
 interface DiscordDiff {
   status: DiscordStatus;
@@ -48,8 +48,10 @@ interface DiscordDiff {
   nextGuilds: string | null;
   guildsChanged: boolean;
   hasChanges: boolean;
-  /** 不在 Discord 伺服器（非管理員者會在套用時刪除 profile） */
+  /** 不在 Discord 伺服器（非管理員、且系統上沒有現役成員者，會在套用時刪除 profile） */
   leftServer: boolean;
+  /** Discord 仍有管理身分組，但系統上已沒有現役成員 → 需要人工確認 */
+  managerConflict: boolean;
 }
 
 const ISSUE_LABELS: Record<IssueKind, { zh: string; en: string }> = {
@@ -208,6 +210,7 @@ export default function AccountHealthTab() {
         guildsChanged: false,
         hasChanges: false,
         leftServer: false,
+        managerConflict: false,
       };
 
       const currentRole = profile.user_role ?? null;
@@ -221,19 +224,25 @@ export default function AccountHealthTab() {
       const member = byDiscordId.get(profile.discord_id) ?? null;
       if (!member) {
         // 不在伺服器：非管理員的帳號會在「套用」時直接刪除 profile；
-        // creator / admin 一律保留（避免把自己鎖在門外）。
+        // creator / admin 一律保留（避免把自己鎖在門外）；
+        // 系統上仍有現役成員者也保留，公會歸屬以系統為準。
         result[row.key] = {
           ...base,
-          status: isGlobalAdmin ? 'global_admin' : 'left',
+          status: isGlobalAdmin ? 'global_admin' : row.activeMembers.length > 0 ? 'left_active' : 'left',
           leftServer: true,
         };
         return;
       }
 
       const nextRole = systemRoleOf(member);
-      const nextGuilds = guildNamesOf(member).join(',') || null;
+      // 公會以系統（成員綁定）為準：跨公會管理會持有多個 Discord 身分組，不能拿來覆寫
+      const systemGuilds = Array.from(
+        new Set(row.activeMembers.map(m => db.guilds[m.guild_id!]?.name).filter((name): name is string => !!name)),
+      ).sort();
+      const currentGuilds = (profile.user_guilds ?? '').split(',').map(name => name.trim()).filter(Boolean).sort();
+      const nextGuilds = systemGuilds.join(',') || null;
       const roleChanged = nextRole !== currentRole;
-      const guildsChanged = (profile.user_guilds || '') !== (nextGuilds || '');
+      const guildsChanged = currentGuilds.join(',') !== systemGuilds.join(',');
 
       result[row.key] = {
         status: isGlobalAdmin ? 'global_admin' : 'in_server',
@@ -244,11 +253,12 @@ export default function AccountHealthTab() {
         guildsChanged: !isGlobalAdmin && guildsChanged,
         hasChanges: !isGlobalAdmin && (roleChanged || guildsChanged),
         leftServer: false,
+        managerConflict: !isGlobalAdmin && nextRole === 'manager' && row.activeMembers.length === 0,
       };
     });
 
     return result;
-  }, [snapshot, healthRows]);
+  }, [snapshot, healthRows, db.guilds]);
 
   /** 需要更新角色/公會的帳號 */
   const updateRows = useMemo(
@@ -306,6 +316,7 @@ export default function AccountHealthTab() {
   const discordStatusOptions = useMemo(
     () => [
       { value: 'left', label: isZh ? '不在伺服器' : 'Left server' },
+      { value: 'manager_conflict', label: isZh ? '管理身分衝突' : 'Manager conflict' },
       { value: 'in_server', label: isZh ? '在伺服器' : 'In server' },
       { value: 'no_discord', label: isZh ? '無 Discord 帳號' : 'No Discord account' },
       { value: 'global_admin', label: isZh ? '全域管理員（略過）' : 'Global admin (skipped)' },
@@ -347,8 +358,12 @@ export default function AccountHealthTab() {
 
       if (discordFilter) {
         const diff = diffByKey[row.key];
-        const status: string = !diff ? 'unknown' : diff.leftServer ? 'left' : diff.status;
-        if (status !== discordFilter) return false;
+        if (discordFilter === 'manager_conflict') {
+          if (!diff?.managerConflict) return false;
+        } else {
+          const status: string = !diff ? 'unknown' : diff.leftServer ? 'left' : diff.status;
+          if (status !== discordFilter) return false;
+        }
       }
 
       return true;
@@ -600,8 +615,8 @@ export default function AccountHealthTab() {
     <div className="space-y-4">
       <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed">
         {isZh
-          ? '流程：①按「抓取 Discord 名單」呼叫貝拉（GSD_Bella）的 /api/discordMembers：名單只包含系統裡有 profile 的人（伺服器其他幾千位成員不回傳），bot 端有 DB + 記憶體快取（10 分鐘），強制刷新最短間隔 2 分鐘 → ②在本機比對角色與公會身分組 → ③按「套用差異」寫回有變動的 profiles，並刪除已離開伺服器的帳號（會先清掉該帳號的例外授權；creator / admin 一律保留）。殘留綁定＝profiles.id 指向已刪除成員；綁到已封存＝該成員 status 是 archived；從未登入＝profile 存在但 auth_id 為空。'
-          : "Flow: (1) fetch the snapshot from Bella's /api/discordMembers — it only returns members that already have a profile (the rest of the server is not sent); cached in the bot DB + memory for 10 min, forced refresh at most every 2 min (2) diff roles/guilds locally (3) apply real differences and delete accounts that left the server (their overrides are removed first; creator/admin are always kept)."}
+          ? '流程：①按「抓取 Discord 名單」呼叫貝拉（GSD_Bella）的 /api/discordMembers：名單只包含系統裡有 profile 的人（伺服器其他幾千位成員不回傳），bot 端有 DB + 記憶體快取（10 分鐘），強制刷新最短間隔 2 分鐘 → ②在本機比對：角色看 Discord 身分組，公會以系統的成員綁定為準（跨公會管理的多個身分組不影響） → ③按「套用差異」寫回有變動的 profiles，並刪除已離開伺服器的帳號（連同例外授權；creator / admin 與系統上仍是現役成員者一律保留）。殘留綁定＝profiles.id 指向已刪除成員；綁到已封存＝該成員 status 是 archived；從未登入＝profile 存在但 auth_id 為空。'
+          : "Flow: (1) fetch the snapshot from Bella's /api/discordMembers — it only returns members that already have a profile (the rest of the server is not sent); cached in the bot DB + memory for 10 min, forced refresh at most every 2 min (2) diff locally: roles come from Discord, guilds come from member bindings in this system (3) apply real differences and delete accounts that left the server together with their overrides (creator/admin and accounts with active members are always kept)."}
       </p>
 
       {counts.dangling > 0 && (
@@ -920,6 +935,10 @@ export default function AccountHealthTab() {
                       <span className="text-red-600 dark:text-red-400 font-bold">
                         {isZh ? '不在伺服器（套用時刪除）' : 'Left server (deleted on apply)'}
                       </span>
+                    ) : diff.status === 'left_active' ? (
+                      <span className="text-amber-600 dark:text-amber-400 font-bold">
+                        {isZh ? '不在伺服器，但系統仍是現役成員（保留，請確認）' : 'Left server but still an active member (kept, please check)'}
+                      </span>
                     ) : diff.status === 'global_admin' ? (
                       <span className="text-indigo-600 dark:text-indigo-400">
                         {diff.leftServer
@@ -946,6 +965,11 @@ export default function AccountHealthTab() {
                       </div>
                     ) : (
                       <span className="text-emerald-600 dark:text-emerald-400">{isZh ? '一致' : 'In sync'}</span>
+                    )}
+                    {diff?.managerConflict && (
+                      <div className="text-red-600 dark:text-red-400 font-bold">
+                        {isZh ? 'Discord 仍有管理身分組，但系統上已無現役成員' : 'Discord manager role, but no active member here'}
+                      </div>
                     )}
                   </td>
                   <td className="px-3 py-2 text-right">
@@ -1034,8 +1058,8 @@ export default function AccountHealthTab() {
             )}
             <p className="text-xs text-stone-500 dark:text-stone-400">
               {isZh
-                ? `名單時間 ${snapshot ? new Date(snapshot.fetchedAt).toLocaleString() : '—'}；creator / admin 一律保留，不會被刪除。`
-                : `Snapshot ${snapshot ? new Date(snapshot.fetchedAt).toLocaleString() : '—'}; creator/admin are always kept.`}
+                ? `名單時間 ${snapshot ? new Date(snapshot.fetchedAt).toLocaleString() : '—'}；creator / admin 與系統上的現役成員一律保留，不會被刪除。`
+                : `Snapshot ${snapshot ? new Date(snapshot.fetchedAt).toLocaleString() : '—'}; creator/admin and active members are always kept.`}
             </p>
           </div>
         }

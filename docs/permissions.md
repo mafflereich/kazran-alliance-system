@@ -118,13 +118,16 @@
      強制刷新（`?refresh=1`）最短間隔 2 分鐘，超限會回快取並標 `throttled`；
      Discord 掛掉時回舊快照並標 `stale`。體量與取捨見
      [plans/2026-11-03-discord-member-snapshot.md](plans/2026-11-03-discord-member-snapshot.md)；
-  2. 前端用 `discordMembersShared.ts` 把角色 id 換成 `manager` / `member`、
-     把「`公會名稱-公會成員 (棕色2)`」身分組換成公會名稱，再與 `profiles` 比對；
+  2. 前端把 Discord 角色 id 換成 `manager` / `member` 與 `profiles.user_role` 比對；
+     **公會一律以系統的成員綁定為準**（跨公會管理會持有多個 Discord 公會身分組，不能拿來覆寫），
+     DB 也由 `trg_profiles_enforce_user_guilds` 強制，登入同步或手動寫入都蓋不掉；
   3. 只有在按下「套用差異」時才寫入 `profiles.user_role` / `user_guilds`（每批 10 筆並行），
      並**刪除已離開伺服器的 profile**：先刪 `profiles`（`profile_members` 由
      `trg_profiles_sync_members_delete` 自動清），成功後再清該帳號的 `user_grants`
      （此表沒有 FK，不主動清會留下永遠不會被套用的孤兒授權）。
-     `creator` / `admin` 一律保留（即使已離開伺服器），避免把管理員鎖在門外；刪除前會列出名單並要求確認。
+     `creator` / `admin` 與**系統上仍是現役成員者**一律保留（即使已離開伺服器）；刪除前會列出名單並要求確認。
+     「管理身分衝突」篩選＝Discord 仍有管理身分組、但系統上已無現役成員，需人工確認。
+  4. 一般情況不需手動同步：使用者開啟網頁時，前端每 24 小時會在背景呼叫一次 `sync-discord-roles` 更新角色。
   列表的篩選分三層，可疊加：**關鍵字搜尋**（帳號、Discord 名稱、成員名稱、公會、auth/discord UUID）
   ＋**欄位篩選**（角色、Discord 狀態用 `FilterSelect`；**公會用可橫向捲動的 chips（帶筆數）**，
   表格內公會名稱也可點擊直接篩選，因為公會有幾十個，下拉很難掃）
