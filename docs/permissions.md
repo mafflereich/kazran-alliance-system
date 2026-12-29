@@ -261,7 +261,7 @@
 | `admin.identity.manage` | 後台「身分綁定」分頁 | `profiles` trigger（`id` / `discord_id`）+ UPDATE policy |
 | `admin.role.assign` | 後台「角色設定」分頁 | `profiles` trigger（`user_role`）+ UPDATE policy |
 | `admin.logs.read` | 後台「系統日誌」/ 權限稽核分頁 | `system_logs` SELECT policy |
-| `admin.tools.run` | 後台「工具」分頁 | `restore_members_snapshot()` |
+| `admin.tools.run` | 後台「工具」分頁 | `restore_members_snapshot()`、`export_members_snapshot()` |
 | `admin.settings.manage` | 後台「系統設定」分頁 | `settings` INSERT/UPDATE/DELETE policy |
 | `admin.permission.manage` | 後台「權限設定」分頁 | `role_grants` / `user_grants` 寫入 policy |
 | `admin.archive.read`（新增） | 後台「封存成員」分頁 | `members_archive_history` SELECT policy |

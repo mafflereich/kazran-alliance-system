@@ -30,6 +30,7 @@ Supabase Dashboard → SQL Editor（散落在 `docs/sql/*.sql`），因此無法
 | `20261225150000_revoke_function_execute.sql` | **收回函式執行權**：`SECURITY DEFINER` 函式不再開放給未登入者（`get_home_page_stats` 除外）；內部函式與 trigger 只留 `service_role`；新函式預設不開放給 `anon`。重跑 `20261029090200` 或 `docs/sql/home_page_stats_cache.sql` 後需再執行一次 |
 | `20261225151000_equipment_visibility_fix.sql` | **裝備可視度修正**：`all_manager` 的成員，本公會正副會長與 manager 也看得到；權限改為每個公會只檢查一次 |
 | `20261229100000_profile_guilds_from_system.sql` | **公會歸屬以系統為準**：`profiles.user_guilds` 一律由成員綁定計算，Discord 身分組不再覆寫；公會改名時自動重算；會回填既有不一致的列（creator / admin 除外） |
+| `20261229110000_export_members_snapshot.sql` | **修正後台備份**：新增 `export_members_snapshot()`（需 `admin.tools.run`），讓備份與還原比對能讀到 `members` 的完整欄位 |
 
 以上 migration 都可**重複執行**；除 `20261229100000` 會回填 `profiles.user_guilds` 外，不刪改任何資料。
 

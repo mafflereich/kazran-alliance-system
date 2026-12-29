@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { supabase } from '@/shared/api/supabase';
 import { Logger } from '@/shared/utils/logger';
+import { BACKUP_TABLES, fetchAllRows, getErrorMessage, isSameRow } from '../utils/backupTables';
 
 export interface TableDiffSummary {
   tableName: string;
@@ -23,24 +24,20 @@ export function useRestoreDiff() {
     try {
       const summary: TableDiffSummary[] = [];
 
-      for (const [tableName, importRecords] of Object.entries(jsonData)) {
-        if (!Array.isArray(importRecords)) continue;
+      const unsupported = Object.keys(jsonData).filter(name => !BACKUP_TABLES.some(table => table.name === name));
+      if (unsupported.length > 0) throw new Error(`Unsupported table: ${unsupported.join(', ')}`);
 
-        // Fetch current records
-        const { data: currentRecords, error } = await supabase.from(tableName).select('*');
-        if (error) {
-          console.error(`Error fetching ${tableName}:`, error);
-          continue; // Skip tables that don't exist or have errors
+      // 依外鍵順序處理；任何一張表讀取失敗就整個中止，不可略過後繼續還原
+      for (const { name: tableName, primaryKey } of BACKUP_TABLES) {
+        const importRecords = jsonData[tableName];
+        if (importRecords === undefined) continue;
+        if (!Array.isArray(importRecords) || importRecords.some(r => r?.[primaryKey] == null)) {
+          throw new Error(`Invalid backup data: ${tableName}`);
         }
 
-        // Determine primary key (id or uid)
-        let primaryKey = 'id';
-        const sampleRecord = importRecords[0] || currentRecords?.[0];
-        if (sampleRecord && !('id' in sampleRecord) && ('uid' in sampleRecord)) {
-          primaryKey = 'uid';
-        }
+        const currentRecords = await fetchAllRows(tableName);
 
-        const currentMap = new Map(currentRecords?.map(r => [r[primaryKey], r]) || []);
+        const currentMap = new Map(currentRecords.map(r => [r[primaryKey], r]));
         const importMap = new Map(importRecords.map(r => [r[primaryKey], r]));
 
         const idsToDelete: any[] = [];
@@ -61,11 +58,12 @@ export function useRestoreDiff() {
             addCount++;
             recordsToUpsert.push(record);
           } else {
-            // Compare objects (simple stringify comparison)
+            // 舊備份可能缺少後來新增的欄位：沿用現值，避免整列覆寫時被清空
             const currentRecord = currentMap.get(key);
-            if (JSON.stringify(currentRecord) !== JSON.stringify(record)) {
+            const mergedRecord = { ...currentRecord, ...record };
+            if (!isSameRow(currentRecord, mergedRecord)) {
               updateCount++;
-              recordsToUpsert.push(record);
+              recordsToUpsert.push(mergedRecord);
             }
           }
         }
@@ -94,18 +92,20 @@ export function useRestoreDiff() {
   const executeRestore = async () => {
     setIsRestoring(true);
     try {
-      for (const tableDiff of diffSummary) {
-        const { tableName, primaryKey, idsToDelete, recordsToUpsert } = tableDiff;
-
+      // 先刪子表再刪父表
+      for (const { tableName, primaryKey, idsToDelete } of [...diffSummary].reverse()) {
         if (idsToDelete.length > 0) {
           const chunkSize = 100;
           for (let i = 0; i < idsToDelete.length; i += chunkSize) {
             const chunk = idsToDelete.slice(i, i + chunkSize);
             const { error } = await supabase.from(tableName).delete().in(primaryKey, chunk);
-            if (error) throw error;
+            if (error) throw new Error(`${tableName}: ${error.message}`);
           }
         }
+      }
 
+      // 先寫父表再寫子表
+      for (const { tableName, recordsToUpsert } of diffSummary) {
         if (recordsToUpsert.length > 0) {
           const chunkSize = 100;
           for (let i = 0; i < recordsToUpsert.length; i += chunkSize) {
@@ -114,7 +114,7 @@ export function useRestoreDiff() {
             const { error } = tableName === 'members'
               ? await supabase.rpc('restore_members_snapshot', { p_rows: chunk })
               : await supabase.from(tableName).upsert(chunk);
-            if (error) throw error;
+            if (error) throw new Error(`${tableName}: ${error.message}`);
           }
         }
       }
@@ -123,7 +123,7 @@ export function useRestoreDiff() {
       setDiffSummary([]);
     } catch (error) {
       console.error("Restore execution failed:", error);
-      Logger.error({ source: 'data_management', action: 'restore_data', message: '還原備份資料失敗', details: { error: error instanceof Error ? error.message : String(error) } });
+      Logger.error({ source: 'data_management', action: 'restore_data', message: '還原備份資料失敗', details: { error: getErrorMessage(error) } });
       throw error;
     } finally {
       setIsRestoring(false);
